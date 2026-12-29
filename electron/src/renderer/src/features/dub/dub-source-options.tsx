@@ -5,6 +5,7 @@ import { LanguagePicker } from '@/features/clone/language-picker';
 import { TRANSLATION_TARGET_LABELS } from '@/lib/translation-targets';
 import { cn } from '@/lib/utils';
 import { LANG_CODES } from '@shared/utils/languages';
+import { Textarea } from '@/components/ui/textarea';
 import { DubFieldRow } from './dub-section';
 import { setDubProduction, setDubTarget, type DubSession } from './dub-session';
 import { setDubInputSelection, type DubInputSelection } from './dub-input-selection';
@@ -29,9 +30,10 @@ export function DubSourceOptions({
   const { t } = useTranslation();
   const languageName = useLanguageName();
   const { media, captions, step, separateBackground, narrationWanted } = selected;
+  const narrating = Boolean(media && selected.script !== undefined);
   const option = (
     name: string,
-    value: boolean,
+    value: boolean | string,
     checked: boolean,
     title: string,
     hint: string,
@@ -73,7 +75,7 @@ export function DubSourceOptions({
             selected.srtChoice === true,
             t('dub.import_srt'),
             t('dub.skip_asr_hint'),
-            () => setDubInputSelection({ srtChoice: true }),
+            () => setDubInputSelection({ srtChoice: true, script: undefined }),
           )}
           {option(
             'srt',
@@ -83,6 +85,7 @@ export function DubSourceOptions({
             t('dub.transcribe_hint'),
             () =>
               setDubInputSelection({
+                script: undefined,
                 srtChoice: false,
                 captions: undefined,
                 translatedCaptions: undefined,
@@ -90,24 +93,47 @@ export function DubSourceOptions({
                 srtLanguageChosen: false,
               }),
           )}
+          {media &&
+            option('srt', 'script', narrating, t('dub.script_choice'), t('dub.script_hint'), () =>
+              setDubInputSelection({
+                script: '',
+                srtChoice: undefined,
+                captions: undefined,
+                translatedCaptions: undefined,
+                subtitlesInTarget: false,
+                srtLanguageChosen: false,
+              }),
+            )}
+          {narrating && (
+            <Textarea
+              aria-label={t('dub.script_choice')}
+              placeholder={t('dub.script_placeholder')}
+              className="min-h-32 text-sm"
+              value={selected.script}
+              disabled={locked}
+              onChange={(event) => setDubInputSelection({ script: event.target.value })}
+            />
+          )}
           {selected.srtChoice && subtitleFields}
         </div>
       )}
       {(step === 1 || step === 2) && (
         <div className="space-y-2">
-          <DubFieldRow label={t('dub.source_language')}>
-            <LanguagePicker
-              ariaLabel={t('dub.source_language')}
-              value={sourceName}
-              options={[t('dub.num_speakers_auto'), ...LANG_CODES.map((x) => x.label)]}
-              disabled={locked}
-              onValueChange={(value) => {
-                setDubProduction({
-                  sourceLanguage: LANG_CODES.find((x) => x.label === value)?.code,
-                });
-              }}
-            />
-          </DubFieldRow>
+          {!narrating && (
+            <DubFieldRow label={t('dub.source_language')}>
+              <LanguagePicker
+                ariaLabel={t('dub.source_language')}
+                value={sourceName}
+                options={[t('dub.num_speakers_auto'), ...LANG_CODES.map((x) => x.label)]}
+                disabled={locked}
+                onValueChange={(value) => {
+                  setDubProduction({
+                    sourceLanguage: LANG_CODES.find((x) => x.label === value)?.code,
+                  });
+                }}
+              />
+            </DubFieldRow>
+          )}
           <DubFieldRow label={t('dub.target_language')}>
             <LanguagePicker
               ariaLabel={t('dub.target_language')}
@@ -167,7 +193,7 @@ export function DubSourceOptions({
             true,
             separateBackground !== false,
             t('dub.flow_background_yes'),
-            t('dub.flow_background_cost'),
+            t(narrating ? 'dub.script_sound_hint' : 'dub.flow_background_cost'),
             () => setDubInputSelection({ separateBackground: true }),
           )}
         </div>

@@ -16,6 +16,7 @@ import { setDubProduction, type DubSession } from './dub-session';
 import {
   clearDubInputFiles,
   dubInputSelection,
+  isSpeakableScript,
   setDubInputSelection,
   submitDubInput,
   useDubProjectOpening,
@@ -83,12 +84,14 @@ export function DubSourcePanel({
   const importedName =
     LANG_CODES.find((item) => item.code === (session.subtitleTargetLang || session.sourceLang))
       ?.label || session.sourceLang;
+  const narrating = Boolean(media && selected.script !== undefined);
   const activeSteps = [
     0,
     1,
-    ...(selected.srtChoice || captions ? [2] : []),
+    ...(!narrating && (selected.srtChoice || captions) ? [2] : []),
     ...(media ? [3] : []),
-    4,
+    // A script is already written as whole sentences.
+    ...(narrating ? [] : [4]),
     5,
   ];
   const steps = [
@@ -108,6 +111,7 @@ export function DubSourcePanel({
   const choose = (file: File) => {
     if (/\.(srt|vtt)$/i.test(file.name))
       setDubInputSelection({
+        script: undefined,
         captions: file,
         translatedCaptions: undefined,
         subtitlesInTarget: false,
@@ -134,7 +138,9 @@ export function DubSourcePanel({
     step === 0
       ? Boolean(media || captions)
       : step === 1
-        ? selected.srtChoice === false || Boolean(captions)
+        ? narrating
+          ? isSpeakableScript(selected.script)
+          : selected.srtChoice === false || Boolean(captions)
         : step === 2
           ? Boolean(captions && selected.srtLanguageChosen)
           : true;
@@ -175,31 +181,42 @@ export function DubSourcePanel({
           )}
         </div>
       )}
-      <div>
-        <dt className="text-muted-foreground">{t('dub.source_language')}</dt>
-        <dd>{languageName(sourceName)}</dd>
-      </div>
+      {narrating ? (
+        <div>
+          <dt className="text-muted-foreground">{t('dub.script_choice')}</dt>
+          <dd className="line-clamp-3 break-words">{selected.script}</dd>
+        </div>
+      ) : (
+        <div>
+          <dt className="text-muted-foreground">{t('dub.source_language')}</dt>
+          <dd>{languageName(sourceName)}</dd>
+        </div>
+      )}
       <div>
         <dt className="text-muted-foreground">{t('dub.target_language')}</dt>
         <dd>{languageName(session.target)}</dd>
       </div>
-      <div>
-        <dt className="text-muted-foreground">{t('nav.transcribe')}</dt>
-        <dd>{t(captions ? 'dub.skip_asr_hint' : 'dub.transcribe_hint')}</dd>
-      </div>
-      <div>
-        <dt className="text-muted-foreground">{t('dub.guide_text')}</dt>
-        <dd>
-          {t(
-            captions && (subtitlesInTarget || selected.translatedCaptions)
-              ? 'dub.srt_target_hint'
-              : 'dub.srt_source_hint',
-            {
-              language: languageName(session.target),
-            },
-          )}
-        </dd>
-      </div>
+      {!narrating && (
+        <>
+          <div>
+            <dt className="text-muted-foreground">{t('nav.transcribe')}</dt>
+            <dd>{t(captions ? 'dub.skip_asr_hint' : 'dub.transcribe_hint')}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">{t('dub.guide_text')}</dt>
+            <dd>
+              {t(
+                captions && (subtitlesInTarget || selected.translatedCaptions)
+                  ? 'dub.srt_target_hint'
+                  : 'dub.srt_source_hint',
+                {
+                  language: languageName(session.target),
+                },
+              )}
+            </dd>
+          </div>
+        </>
+      )}
       <div>
         <dt className="text-muted-foreground">{t('dub.keep_background')}</dt>
         <dd>
@@ -210,10 +227,12 @@ export function DubSourcePanel({
           )}
         </dd>
       </div>
-      <div>
-        <dt className="text-muted-foreground">{t('dub.flow_script')}</dt>
-        <dd>{t(narrationWanted ? 'dub.narration_prepare' : 'dub.narration_use_captions')}</dd>
-      </div>
+      {!narrating && (
+        <div>
+          <dt className="text-muted-foreground">{t('dub.flow_script')}</dt>
+          <dd>{t(narrationWanted ? 'dub.narration_prepare' : 'dub.narration_use_captions')}</dd>
+        </div>
+      )}
     </dl>
   );
   // Transcription reads the speaker count as it starts, so it is chosen with the
@@ -402,7 +421,7 @@ export function DubSourcePanel({
                     ? captions && (!media || separateBackground === false)
                       ? 'dub.flow_import'
                       : 'dub.prepare_project'
-                    : step === 4
+                    : activeSteps[activeSteps.indexOf(step) + 1] === 5
                       ? 'dub.flow_summary'
                       : 'dub.guide_continue',
                 )}
@@ -464,6 +483,14 @@ export function DubSourcePanel({
                       {t('dub_workflow.' + key, { count: session.subtitleImport!.stats[key] })}
                     </span>
                   ) : null,
+              )}
+              {session.subtitleImport.stats.script_seconds > (session.duration || Infinity) && (
+                <span className="block text-warning">
+                  {t('dub.script_too_long', {
+                    needed: Math.ceil(session.subtitleImport.stats.script_seconds),
+                    available: Math.floor(session.duration || 0),
+                  })}
+                </span>
               )}
             </p>
           )}

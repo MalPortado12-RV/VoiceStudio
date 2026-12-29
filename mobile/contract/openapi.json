@@ -1301,6 +1301,17 @@
       "title": "File",
       "type": "string"
      },
+     "script_lang": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Script Lang"
+     },
      "subtitles_in_target": {
       "default": false,
       "title": "Subtitles In Target",
@@ -1335,6 +1346,11 @@
        }
       ],
       "title": "Job Id"
+     },
+     "narration": {
+      "default": false,
+      "title": "Narration",
+      "type": "boolean"
      },
      "separate_background": {
       "default": true,
@@ -15382,7 +15398,7 @@
   },
   "/dub/import-srt/{job_id}": {
    "post": {
-    "description": "Replace `job[\"segments\"]` with timestamps + text parsed from an SRT\nfile. Used as a fallback when Whisper mis-transcribes \u2014 the user can\npoint at their own pre-synced subtitles and skip ASR entirely.\n\nReturns the new segment list plus counts of any cues we had to skip or\nre-time (overlap shifts). The caller surfaces these so the user knows\nif the import wasn't lossless.",
+    "description": "Replace `job[\"segments\"]` with timestamps + text parsed from an SRT\nfile. Used as a fallback when Whisper mis-transcribes \u2014 the user can\npoint at their own pre-synced subtitles and skip ASR entirely.\n\nReturns the new segment list plus counts of any cues we had to skip or\nre-time (overlap shifts). The caller surfaces these so the user knows\nif the import wasn't lossless.\n\nWith `script_lang`, the file is a plain script in that language: its\nsentences are timed over the media at a natural reading pace, and\n`stats.script_seconds` says how long that pace needs.",
     "operationId": "dub_import_srt_dub_import_srt__job_id__post",
     "parameters": [
      {
@@ -16667,7 +16683,7 @@
   },
   "/dub/upload": {
    "post": {
-    "description": "Accept a media upload, write to disk, queue background prep task.\n\n``external_stems`` keeps the full-quality audio extract for an external\nseparator and skips Demucs. Attach the result before transcribing.\n\n`input_type` is \"video\" (default) or \"audio\". Audio-only jobs (#119) skip\nscene detection, thumbnailing, and the final video mux \u2014 the transcribe \u2192\ntranslate \u2192 TTS core is identical.\n\nReturns 202 with {job_id, task_id, filename}. Client should open SSE on\n/tasks/stream/{task_id} to monitor extract/demucs stages and wait for the\n'ready' event before starting transcription.",
+    "description": "Accept a media upload, write to disk, queue background prep task.\n\n``external_stems`` keeps the full-quality audio extract for an external\nseparator and skips Demucs. Attach the result before transcribing.\n\n``narration`` prepares media a script will be read over: it may have no\nsound, and with ``separate_background`` its own sound is kept whole under\nthe voice instead of being separated.\n\n`input_type` is \"video\" (default) or \"audio\". Audio-only jobs (#119) skip\nscene detection, thumbnailing, and the final video mux \u2014 the transcribe \u2192\ntranslate \u2192 TTS core is identical.\n\nReturns 202 with {job_id, task_id, filename}. Client should open SSE on\n/tasks/stream/{task_id} to monitor extract/demucs stages and wait for the\n'ready' event before starting transcription.",
     "operationId": "dub_upload_dub_upload_post",
     "requestBody": {
      "content": {

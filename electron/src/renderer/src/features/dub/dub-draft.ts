@@ -4,6 +4,7 @@ import type { DubSession } from './dub-session';
 import { DUB_INPUT_ISSUES } from './dub-input-issue';
 import { LANG_CODES } from '@shared/utils/languages';
 export const DUB_DRAFT_KEY = 'voicestudio.dub.session.v1';
+const DUB_TIMINGS = ['concise', 'smart_fit', 'stretch_video', 'strict_slot'];
 
 function isProviderErrorText(value: unknown): value is string {
   return (
@@ -188,13 +189,17 @@ export function restoreDubDraft(raw: string | null, defaults: DubSession): DubSe
           ? [[track, revision]]
           : [];
       })),
-      timingStrategy: ['concise', 'smart_fit', 'stretch_video', 'strict_slot'].includes(
-        value.timingStrategy,
-      )
+      timingStrategy: DUB_TIMINGS.includes(value.timingStrategy)
         ? value.timingStrategy
         : 'strict_slot',
       verifySpeech: value.verifySpeech === true,
       autoFitOverflow: value.autoFitOverflow === true,
+      timingBeforeScript: DUB_TIMINGS.includes(value.timingBeforeScript?.timingStrategy)
+        ? {
+            timingStrategy: value.timingBeforeScript.timingStrategy,
+            autoFitOverflow: value.timingBeforeScript.autoFitOverflow === true,
+          }
+        : undefined,
       voiceMatch:
         value.voiceMatch === 'consistent' || value.voiceMatch === 'source_slice'
           ? value.voiceMatch

@@ -686,6 +686,7 @@
     "encoding": "multipart/form-data",
     "fields": [
       "file",
+      "script_lang",
       "subtitles_in_target"
     ],
     "query": [],
@@ -779,6 +780,7 @@
       "external_stems",
       "input_type",
       "job_id",
+      "narration",
       "separate_background",
       "source_lang",
       "video"

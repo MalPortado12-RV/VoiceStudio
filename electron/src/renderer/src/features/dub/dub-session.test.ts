@@ -3304,3 +3304,39 @@ it('tells the running batch which earlier languages failed', async () => {
     dubSession.setState(() => prior);
   }
 });
+
+it('prepares a narrated video from a script and gives the next source its own timing', async () => {
+  resetDubSession();
+  setDubTarget('Spanish', 'es');
+  dubSession.setState((current) => ({ ...current, timingStrategy: 'smart_fit' }));
+  const reply = (id: string) => {
+    vi.mocked(apiJson)
+      .mockReset()
+      .mockResolvedValueOnce({ job_id: id, task_id: 'prep-' + id })
+      .mockResolvedValueOnce({
+        segments: [{ id: 0, start: 0, end: 2, text: 'Hola' }],
+        stats: { imported: 1, script_seconds: 9 },
+      });
+    vi.mocked(consumeTaskStream)
+      .mockReset()
+      .mockImplementationOnce(async (_path, emit) => {
+        emit({ type: 'ready', duration: 6 });
+      });
+  };
+  reply('told');
+  await uploadDub(new File(['video'], 'a.mp4'), new File(['Hola'], 'script.txt'), undefined, {
+    script: true,
+    subtitlesInTarget: true,
+  });
+  const calls = vi.mocked(apiJson).mock.calls;
+  expect(calls.map(([path]) => path)).toEqual(['/dub/upload', '/dub/import-srt/told']);
+  expect((calls[0][1]?.body as FormData).get('narration')).toBe('true');
+  expect((calls[1][1]?.body as FormData).get('script_lang')).toBe('es');
+  expect(dubSession.state).toMatchObject({ timingStrategy: 'concise', autoFitOverflow: true });
+  expect(dubSession.state.subtitleImport?.stats.script_seconds).toBe(9);
+  expect(dubSession.state.segments[0].translations).toEqual({ es: 'Hola' });
+
+  resetDubSession();
+  expect(dubSession.state.timingStrategy).toBe('smart_fit');
+  expect(dubSession.state.autoFitOverflow).toBeFalsy();
+});

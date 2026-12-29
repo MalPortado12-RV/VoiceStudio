@@ -37,7 +37,7 @@ from services.ffmpeg_utils import (
 from services import dub_clip_takes, video_encoder
 from services.dub_pipeline import source_segments_revision
 from services.dub_language import detected_source_language, mp4_audio_language
-from services.karaoke_ass import build_ass, scale_words
+from services.karaoke_ass import DEFAULT_PLAY_RES, PORTRAIT_PLAY_RES, build_ass, scale_words
 from services.prosody_mirror import AnalysisBudgetExceeded, SegmentSpan, mirror_file
 from services.video_retime import (
     DRIFT_TOLERANCE_S,
@@ -604,7 +604,7 @@ def _write_burn_srt(job: dict, exports_dir: str, stamp: str, dual: bool,
 
 def _write_burn_ass(job: dict, exports_dir: str, stamp: str,
                     fitted_segments: "list[dict] | None" = None,
-                    lang: "str | None" = None) -> str | None:
+                    lang: "str | None" = None, portrait: bool = False) -> str | None:
     """Karaoke variant of ``_write_burn_srt``: word-timed ASS via ``build_ass``.
 
     Same text/timing resolution (``_segments_for_lang`` + fitted-cue overlay,
@@ -619,7 +619,7 @@ def _write_burn_ass(job: dict, exports_dir: str, stamp: str,
         segments = _apply_fitted_times(segments, fitted_segments)
     sub_path = os.path.join(exports_dir, f"burn_subs_{stamp}.ass")
     with open(sub_path, "w", encoding="utf-8") as f:
-        f.write(build_ass(segments))
+        f.write(build_ass(segments, play_res=PORTRAIT_PLAY_RES if portrait else DEFAULT_PLAY_RES))
     return sub_path
 
 
@@ -842,7 +842,8 @@ async def dub_download(
 
     tracks = job.get("dubbed_tracks", {})
     include_set = set(t.strip() for t in include_tracks.split(",") if t.strip()) if include_tracks else None
-    include_original = include_set is None or "original" in include_set
+    # A silent video a script was read over has no original sound to include.
+    include_original = (include_set is None or "original" in include_set) and not job.get("silent_source")
     is_audio_job = (job.get("input_type") or "video").lower() == "audio"
     # A transcribed video can be exported before any dub exists: the original
     # audio with its transcript as burned or soft subtitles (#3393). Audio
@@ -994,9 +995,10 @@ async def dub_download(
     # takes exactly the legacy SRT path.
     sub_path = None
     sub_is_ass = False
+    portrait = burn_subs and await video_encoder.is_portrait_video(video_path)
     if burn_subs:
         if karaoke and not dual:
-            sub_path = _write_burn_ass(job, exports_dir, stamp, fitted_segments=fitted_segments, lang=_burn_lang)
+            sub_path = _write_burn_ass(job, exports_dir, stamp, fitted_segments=fitted_segments, lang=_burn_lang, portrait=portrait)
             sub_is_ass = sub_path is not None
         if sub_path is None:
             sub_path = _write_burn_srt(job, exports_dir, stamp, dual, fitted_segments=fitted_segments, lang=_burn_lang)
@@ -1111,7 +1113,10 @@ async def dub_download(
         else:
             sub_src = "[0:v]"
         _sub_filter = "ass" if sub_is_ass else "subtitles"
-        filter_parts.append(f"{sub_src}{H264_SIZE_FILTER},{_sub_filter}='{esc}'[vsub]")
+        # Line subtitles use libass's 288-line canvas; on a tall frame its
+        # default text is oversized and sits under the apps' own buttons.
+        _style = ":force_style='FontSize=10,MarginV=72'" if portrait and not sub_is_ass else ""
+        filter_parts.append(f"{sub_src}{H264_SIZE_FILTER},{_sub_filter}='{esc}'{_style}[vsub]")
         video_map = "[vsub]"
     if stretch_entry:
         orig_dur = float(stretch_entry.get("orig_duration") or job.get("duration") or 0.0)
@@ -2641,8 +2646,10 @@ async def dub_export_ass(
 
     base_name = os.path.splitext(job.get('filename', 'video'))[0]
     dl_name = portable_filename(f"subtitles_{base_name}_karaoke.ass", "subtitles.ass")
+    source = _optional_dub_artifact(job.get("video_path"), job_id)
+    portrait = bool(source) and await video_encoder.is_portrait_video(source)
     return Response(
-        content=build_ass(segments),
+        content=build_ass(segments, play_res=PORTRAIT_PLAY_RES if portrait else DEFAULT_PLAY_RES),
         media_type="text/plain",
         headers={"Content-Disposition": content_disposition(dl_name)},
     )

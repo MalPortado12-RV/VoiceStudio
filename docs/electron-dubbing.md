@@ -39,6 +39,22 @@ action** opens the original and dubbed demo players. The file wizard shows the
 choices relevant to the material and waits for **Prepare project** before doing
 any processing.
 
+### Narrate a video from a script
+
+Choose your video, then **Narrate from a script** and paste the text. Pick the
+script's language under **Dub into**. The video can be silent. If it has sound,
+**Keep music and ambience** plays it whole under the voice, with no separation.
+
+Each sentence gets the time it takes to read aloud, in order. Leave a blank line
+between scenes: the time left over is shared out after each one. A script that
+needs longer than the video still fits, but the voice speaks faster and the
+source card says how many seconds it needs. Move or lengthen lines in the
+timeline as in any dub, choose a voice, generate and export.
+
+Burned-in subtitles adapt to videos taller than wide (Reels, TikTok, Shorts):
+they are smaller and sit higher, clear of the apps' buttons, and karaoke shows a
+few words at a time.
+
 A URL project displays the video title after download. Turn on **Download
 available captions** under the link options to try the published subtitles.
 During longer imports the progress indicator switches from the video transfer to

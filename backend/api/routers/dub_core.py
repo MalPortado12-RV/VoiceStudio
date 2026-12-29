@@ -14,7 +14,7 @@ import time
 from urllib.parse import urlsplit
 import soundfile as sf
 import torch
-from typing import Optional
+from typing import Annotated, Optional
 from fastapi import Request, Depends, Query
 from fastapi import APIRouter, File, Form, UploadFile, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
@@ -559,7 +559,8 @@ async def dub_from_srt(file: UploadFile = File(...), source_lang: Optional[str] 
 
 @router.post("/dub/import-srt/{job_id}", dependencies=[Depends(require_admin)])
 async def dub_import_srt(job_id: str, file: UploadFile = File(...),
-                         subtitles_in_target: bool = Form(False)):
+                         subtitles_in_target: bool = Form(False),
+                         script_lang: Annotated[Optional[str], Form()] = None):
     """Replace `job["segments"]` with timestamps + text parsed from an SRT
     file. Used as a fallback when Whisper mis-transcribes — the user can
     point at their own pre-synced subtitles and skip ASR entirely.
@@ -567,6 +568,10 @@ async def dub_import_srt(job_id: str, file: UploadFile = File(...),
     Returns the new segment list plus counts of any cues we had to skip or
     re-time (overlap shifts). The caller surfaces these so the user knows
     if the import wasn't lossless.
+
+    With `script_lang`, the file is a plain script in that language: its
+    sentences are timed over the media at a natural reading pace, and
+    `stats.script_seconds` says how long that pace needs.
     """
     job = _get_job(job_id)
     if not job:
@@ -585,8 +590,17 @@ async def dub_import_srt(job_id: str, file: UploadFile = File(...),
     from services.text_upload import decode_text_upload
     text = decode_text_upload(raw_bytes)
 
-    from services.srt_parser import parse_srt
-    result = parse_srt(text)
+    from services.srt_parser import SrtParseResult, parse_srt
+    script_seconds = None
+    if script_lang:
+        from services.script_timing import time_script
+        timing = time_script(text, float(job.get("duration") or 0.0), script_lang)
+        if not timing.segments:
+            raise HTTPException(status_code=400, detail="The script has no text to speak.")
+        script_seconds = timing.needed_s
+        result = SrtParseResult(timing.segments, 0, 0)
+    else:
+        result = parse_srt(text)
     if not result.segments:
         raise HTTPException(
             status_code=400,
@@ -698,6 +712,7 @@ async def dub_import_srt(job_id: str, file: UploadFile = File(...),
             "skipped_malformed": result.skipped_cues,
             "dropped_overlap": result.dropped_overlaps,
             "clamped_to_duration": clamped,
+            **({} if script_seconds is None else {"script_seconds": script_seconds}),
         },
     }
 
@@ -1192,11 +1207,16 @@ async def dub_upload(
     source_lang: Optional[str] = Form(None),
     separate_background: bool = Form(True),
     external_stems: bool = Form(False),
+    narration: Annotated[bool, Form()] = False,
 ):
     """Accept a media upload, write to disk, queue background prep task.
 
     ``external_stems`` keeps the full-quality audio extract for an external
     separator and skips Demucs. Attach the result before transcribing.
+
+    ``narration`` prepares media a script will be read over: it may have no
+    sound, and with ``separate_background`` its own sound is kept whole under
+    the voice instead of being separated.
 
     `input_type` is "video" (default) or "audio". Audio-only jobs (#119) skip
     scene detection, thumbnailing, and the final video mux — the transcribe →
@@ -1329,6 +1349,7 @@ async def dub_upload(
             "source_lang": source_lang_override,
             "separate_background": separate_background,
             "external_stems": external_stems,
+            "narration": narration,
         },
         filename,
     )
