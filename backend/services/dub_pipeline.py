@@ -53,7 +53,9 @@ from services.ffmpeg_utils import (
     _spawn_with_retry,
     find_ffmpeg,
     find_ffprobe,
+    has_audio_stream,
     local_inputs_only,
+    probe_duration,
     raise_for_audio_extract_failure,
     require_audio_stream,
     validate_media_source,
@@ -771,6 +773,7 @@ _FORK_FIELDS = (
     "separate_background",
     "background_separation",
     "external_stems",
+    "silent_source",
 )
 #: Ingest artifacts kept by file presence rather than in the record.
 _FORK_FILES = ("audio_hq.wav",)
@@ -2058,8 +2061,14 @@ async def ingest_pipeline(
     # transcribe → translate → TTS core is identical.
     input_type = (source.get("input_type") or "video").lower()
     external_stems = source.get("external_stems") is True
-    separate_background = source.get("separate_background", True) is not False and not external_stems
-    extract_hq = separate_background or external_stems
+    # Media a script is read over: there is no voice to separate, so its own
+    # sound, when wanted, becomes the background as it is.
+    narration = source.get("narration") is True and not external_stems
+    keep_sound = narration and source.get("separate_background", True) is not False
+    separate_background = (
+        source.get("separate_background", True) is not False and not external_stems and not narration
+    )
+    extract_hq = separate_background or external_stems or keep_sound
     # Declare the run so a "clear history" arriving before this job's first
     # persistence can still withdraw it (#1252 review).
     begin_ingest(job_id)
@@ -2172,7 +2181,17 @@ async def ingest_pipeline(
             # A video with no audio stream has nothing to transcribe or dub.
             # Name that instead of letting ffmpeg fail with exit 234 and a
             # stream dump ending in "Invalid argument".
-            await asyncio.to_thread(require_audio_stream, video_path)
+            silent_source = narration and await asyncio.to_thread(has_audio_stream, video_path) is False
+            if silent_source:
+                # A script supplies the voice; silence stands in for the sound.
+                keep_sound = extract_hq = False
+                length = await probe_duration(video_path, allowed_root=job_dir)
+                if not length:
+                    raise failure.InvalidMediaFileError()
+                extract_input = ["-f", "lavfi", "-t", f"{length:.3f}", "-i", "anullsrc=r=16000:cl=mono"]
+            else:
+                await asyncio.to_thread(require_audio_stream, video_path)
+                extract_input = ["-i", video_path]
             # One decode pass, two outputs (16 kHz mono ASR + 44.1 kHz stereo
             # for Demucs). If the combined call fails for any reason we fall
             # through to the original two separate invocations, so behaviour
@@ -2211,7 +2230,7 @@ async def ingest_pipeline(
                 p, stderr = p_c, stderr_c
             else:
                 p, _, stderr = await run_proc([
-                    ffmpeg, "-i", video_path, "-vn", "-acodec", "pcm_s16le",
+                    ffmpeg, *extract_input, "-vn", "-acodec", "pcm_s16le",
                     "-ar", "16000", "-ac", "1", extract_path, "-y",
                 ])
             if p.returncode != 0:
@@ -2278,7 +2297,9 @@ async def ingest_pipeline(
 
         # Content-hash cache: reuse artifacts from previous matching jobs.
         # External stems belong to this job and never enter the ingest cache.
-        content_hash = "" if external_stems else await asyncio.to_thread(compute_file_hash, audio_path)
+        # Silent videos of one length share the same audio hash, so narrated
+        # media stays out of it too.
+        content_hash = "" if external_stems or narration else await asyncio.to_thread(compute_file_hash, audio_path)
         # Separation mode is part of artifact identity: neither mode may reuse
         # stems (or their absence) from the other mode. Legacy hashes keep music.
         if content_hash and not separate_background:
@@ -2353,8 +2374,9 @@ async def ingest_pipeline(
                 "media_language": download_metadata.get("language"),
                 "input_type": input_type,
                 "source_lang_override": source.get("source_lang"),
-                "separate_background": separate_background,
+                "separate_background": separate_background or keep_sound,
                 "external_stems": external_stems,
+                "silent_source": silent_source,
             }
             if not await aput_and_save_job(
                 job_id, partial, filename=filename, duration=dur, content_hash=content_hash,
@@ -2426,7 +2448,7 @@ async def ingest_pipeline(
                         no_vocals_path = None
                 else:
                     vocals_path = audio_path
-                    no_vocals_path = None
+                    no_vocals_path = audio_hq_path if keep_sound else None
                 has_bg = bool(no_vocals_path and os.path.exists(no_vocals_path))
                 yield prep_event("demucs_done", has_bg=has_bg, skipped=not separate_background)
 
@@ -2479,7 +2501,7 @@ async def ingest_pipeline(
                     {
                         "vocals_path": vocals_path,
                         "no_vocals_path": no_vocals_path,
-                        "background_separation": ("ok" if has_bg else "failed") if separate_background else "skipped",
+                        "background_separation": ("ok" if has_bg else "failed") if separate_background or keep_sound else "skipped",
                         "thumb_path": thumb_path if (thumb_path and os.path.exists(thumb_path)) else None,
                         "scene_cuts": scene_cuts,
                     },

@@ -15,6 +15,7 @@ One place decides how an export's video is encoded:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -244,6 +245,35 @@ def scale_filter(limit: str) -> str:
         f"scale=w='if(lt({f},1),trunc(iw*{f}/2)*2,iw)'"
         f":h='if(lt({f},1),trunc(ih*{f}/2)*2,ih)'"
     )
+
+
+async def is_portrait_video(path: str) -> bool:
+    """Whether the picture is shown taller than wide; False when unknown.
+
+    Phones store upright clips as wide frames plus a quarter-turn, which
+    ffmpeg applies before any filter, so the stored size alone is not enough.
+    """
+    from services.ffmpeg_utils import find_ffprobe, local_inputs_only, spawn_subprocess
+
+    ffprobe = find_ffprobe()
+    if not ffprobe or not os.path.isfile(path):
+        return False
+    try:
+        proc = await spawn_subprocess(
+            *local_inputs_only([
+                ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+                "stream=width,height:stream_side_data=rotation", "-of", "json", path,
+            ], tool="ffprobe"),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await proc.communicate()
+        stream = json.loads(stdout)["streams"][0]
+        width, height = int(stream["width"]), int(stream["height"])
+        turn = next((float(d["rotation"]) for d in stream.get("side_data_list") or [] if "rotation" in d), 0.0)
+    except Exception as e:  # noqa: BLE001 — captions fall back to the wide layout
+        logger.debug("is_portrait_video failed: %s", e)
+        return False
+    return width > height if round(turn / 90) % 2 else height > width
 
 
 async def probe_video_size(path: str) -> "tuple[int, int] | None":

@@ -365,3 +365,41 @@ it('explains the two SRT roles before either file is selected', () => {
   expect(screen.getByLabelText('dub.srt_original_file')).toHaveAccessibleDescription('dub.srt_source_hint');
   expect(screen.getByLabelText('dub.srt_translated_file')).toHaveAccessibleDescription('dub.srt_target_hint');
 });
+
+it('sends a pasted script with its video, without asking about subtitles', async () => {
+  const { container, onFile } = setup();
+  const media = pick(container, 'media');
+  fireEvent.click(screen.getByRole('radio', { name: /dub.script_choice/ }));
+  const proceed = screen.getByRole<HTMLButtonElement>('button', { name: 'dub.guide_continue' });
+  expect(proceed.disabled).toBe(true);
+  fireEvent.change(screen.getByRole('textbox', { name: 'dub.script_choice' }), {
+    target: { value: 'Hola.\n\nAdiós.' },
+  });
+  next();
+  // The video's own sound is the only other choice; nothing needs separating.
+  expect(screen.getByText('dub.script_sound_hint')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'dub.flow_summary' }));
+  expect(screen.queryByText('dub.flow_script')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'dub.prepare_project' }));
+  await waitFor(() => expect(onFile).toHaveBeenCalled());
+  const [sent, script, , options] = onFile.mock.calls[0];
+  expect(sent).toBe(media);
+  expect(await (script as File).text()).toBe('Hola.\n\nAdiós.');
+  expect(options).toEqual({
+    script: true,
+    subtitlesInTarget: true,
+    narrationWanted: false,
+    separateBackground: true,
+  });
+  // A rejected handoff keeps what the user wrote.
+  expect(dubInputSelection.state.script).toBe('Hola.\n\nAdiós.');
+});
+
+it('choosing subtitles or transcription leaves the script behind', () => {
+  const { container } = setup();
+  pick(container, 'media');
+  fireEvent.click(screen.getByRole('radio', { name: /dub.script_choice/ }));
+  fireEvent.click(screen.getByRole('radio', { name: /nav.transcribe/ }));
+  expect(dubInputSelection.state.script).toBeUndefined();
+  expect(screen.queryByRole('textbox', { name: 'dub.script_choice' })).toBeNull();
+});

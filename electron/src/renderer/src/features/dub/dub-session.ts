@@ -199,6 +199,7 @@ export interface DubSession {
   numSpeakers?: number;
   verifySpeech?: boolean;
   autoFitOverflow?: boolean;
+  timingBeforeScript?: Pick<DubSession, 'timingStrategy' | 'autoFitOverflow'>;
   /** Immutable generated takes, independent of final-track publication. */
   speechPreviews?: Record<string, Record<string, { url: string; key: string }>>;
   timingStrategy?: DubTiming;
@@ -1860,6 +1861,7 @@ let stagedSubtitles: {
   file: File;
   profileId?: string;
   translatedCaptions?: File;
+  script?: boolean;
 } | null = null;
 
 async function finishPreparation(
@@ -1907,6 +1909,7 @@ async function finishPreparation(
       {
         subtitlesInTarget: Boolean(dubSession.state.subtitleTargetLang),
         translatedCaptions: staged?.translatedCaptions,
+        script: staged?.script,
       },
       observeRequest,
     );
@@ -1932,6 +1935,16 @@ async function finishPreparation(
   await transcribeJob(jobId, signal, observeRequest);
 }
 
+/** A narrated script picks its own timing; the next source gets the user's back. */
+function carriedTiming(current: DubSession) {
+  return (
+    current.timingBeforeScript ?? {
+      timingStrategy: current.timingStrategy,
+      autoFitOverflow: current.autoFitOverflow,
+    }
+  );
+}
+
 export async function uploadDub(
   file: File,
   subtitles?: File,
@@ -1953,7 +1966,7 @@ export async function uploadDub(
     throw new Error(tr('languagePicker.chooseSupported'));
   // Validate replacement subtitles before discarding the open project: a
   // rejected SRT must leave the current work (and its undo history) intact.
-  if (subtitles && file.size > 0) {
+  if (subtitles && !options?.script && file.size > 0) {
     const validation = new FormData();
     validation.set('file', subtitles);
     if (options?.translatedCaptions) validation.set('translated', options.translatedCaptions);
@@ -1978,9 +1991,8 @@ export async function uploadDub(
     condenseSuggest: current.condenseSuggest,
     dialect: current.dialect,
     translationInstructions: current.translationInstructions,
-    timingStrategy: current.timingStrategy,
+    ...carriedTiming(current),
     verifySpeech: current.verifySpeech,
-    autoFitOverflow: current.autoFitOverflow,
     voiceMatch: current.voiceMatch,
     sourceLanguage: current.sourceLanguage,
     numSpeakers: current.numSpeakers,
@@ -1998,6 +2010,14 @@ export async function uploadDub(
     narrationWanted: options?.narrationWanted === true,
     exportOptions: { preserveBg: options?.separateBackground !== false },
     subtitleTargetLang: subtitleTarget,
+    ...(options?.script
+      ? {
+          // Speech keeps its own pace and is only sped up where the next line starts.
+          timingStrategy: 'concise' as const,
+          autoFitOverflow: true,
+          timingBeforeScript: carriedTiming(current),
+        }
+      : {}),
   }));
   // An empty file has nothing to upload; the file row asks for another one.
   if (file.size === 0) return false;
@@ -2007,6 +2027,7 @@ export async function uploadDub(
     body.set('job_id', jobId);
     body.set('input_type', inputType);
     body.set('separate_background', String(options?.separateBackground !== false));
+    if (options?.script) body.set('narration', 'true');
     if (dubSession.state.sourceLanguage) body.set('source_lang', dubSession.state.sourceLanguage);
     const consent = observeRequest();
     const upload = await apiJson<{ job_id: string; task_id: string }>('/dub/upload', {
@@ -2021,6 +2042,7 @@ export async function uploadDub(
           file: subtitles,
           profileId,
           translatedCaptions: options?.translatedCaptions,
+          script: options?.script,
         }
       : null;
     await finishPreparation(
@@ -2073,9 +2095,8 @@ export async function ingestDubUrl(value: string, cookieFile?: File, fetchSubs =
     condenseSuggest: current.condenseSuggest,
     dialect: current.dialect,
     translationInstructions: current.translationInstructions,
-    timingStrategy: current.timingStrategy,
+    ...carriedTiming(current),
     verifySpeech: current.verifySpeech,
-    autoFitOverflow: current.autoFitOverflow,
     voiceMatch: current.voiceMatch,
     sourceLanguage: current.sourceLanguage,
     numSpeakers: current.numSpeakers,
@@ -3179,9 +3200,8 @@ export function discardDubRecovery(): void {
     condenseSuggest: current.condenseSuggest,
     dialect: current.dialect,
     translationInstructions: current.translationInstructions,
-    timingStrategy: current.timingStrategy,
+    ...carriedTiming(current),
     verifySpeech: current.verifySpeech,
-    autoFitOverflow: current.autoFitOverflow,
     voiceMatch: current.voiceMatch,
     sourceLanguage: current.sourceLanguage,
     numSpeakers: current.numSpeakers,
@@ -3223,9 +3243,8 @@ export function resetDubSession(): boolean {
     condenseSuggest: current.condenseSuggest,
     dialect: current.dialect,
     translationInstructions: current.translationInstructions,
-    timingStrategy: current.timingStrategy,
+    ...carriedTiming(current),
     verifySpeech: current.verifySpeech,
-    autoFitOverflow: current.autoFitOverflow,
     voiceMatch: current.voiceMatch,
     sourceLanguage: current.sourceLanguage,
     numSpeakers: current.numSpeakers,
@@ -3371,6 +3390,7 @@ async function loadDubSubtitles(
   body.set('file', file);
   if (snapshot.jobId && importedTarget && !options?.translatedCaptions)
     body.set('subtitles_in_target', 'true');
+  if (snapshot.jobId && importedTarget && options?.script) body.set('script_lang', importedTarget);
   if (!snapshot.jobId && (importedTarget || snapshot.sourceLanguage))
     body.set('source_lang', importedTarget || snapshot.sourceLanguage!);
   let path = snapshot.jobId

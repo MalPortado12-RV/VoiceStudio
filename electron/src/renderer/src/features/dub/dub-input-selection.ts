@@ -6,10 +6,12 @@ export interface DubInputOptions {
   subtitlesInTarget?: boolean;
   translatedCaptions?: File;
   narrationWanted?: boolean;
+  /** The subtitles are a plain script, to be timed over the media. */
+  script?: boolean;
 }
 
 const PREFERENCES_KEY = 'voicestudio.dub.input-options.v1';
-function readPreferences(): DubInputOptions {
+function readPreferences(): Pick<DubInputOptions, 'separateBackground'> {
   try {
     const saved = JSON.parse(localStorage.getItem(PREFERENCES_KEY) || '{}');
     // Keep the background unless the user chose voice only (the backend default too).
@@ -19,7 +21,9 @@ function readPreferences(): DubInputOptions {
   }
 }
 
-export interface DubInputSelection extends DubInputOptions {
+export interface DubInputSelection extends Omit<DubInputOptions, 'script'> {
+  /** Text to read over the media; set (even empty) while that choice is on. */
+  script?: string;
   media?: File;
   captions?: File;
   profileId: string;
@@ -61,8 +65,15 @@ export function setDubInputSelection(patch: Partial<DubInputSelection>) {
   }
 }
 
+/** Whether a script holds anything that can be spoken. */
+export const isSpeakableScript = (script?: string) => /[\p{L}\p{N}]/u.test(script ?? '');
+
+export const dubScriptFile = (script: string) =>
+  new File([script], 'script.txt', { type: 'text/plain' });
+
 export function clearDubInputFiles() {
   setDubInputSelection({
+    script: undefined,
     media: undefined,
     captions: undefined,
     translatedCaptions: undefined,
@@ -90,6 +101,27 @@ export async function submitDubInput(
   if (selected.submitting || (!selected.media && !selected.captions)) return false;
   setDubInputSelection({ submitting: true });
   try {
+    if (selected.media && selected.script !== undefined) {
+      if (!isSpeakableScript(selected.script)) return false;
+      const narrated = await onFile(
+        selected.media,
+        dubScriptFile(selected.script),
+        selected.profileId,
+        {
+          script: true,
+          subtitlesInTarget: true,
+          narrationWanted: false,
+          separateBackground: selected.separateBackground !== false,
+        },
+      );
+      if (
+        narrated === true &&
+        dubInputSelection.state.media === selected.media &&
+        dubInputSelection.state.script === selected.script
+      )
+        clearDubInputFiles();
+      return narrated === true;
+    }
     const subtitleOptions = {
       ...(selected.translatedCaptions && !selected.subtitlesInTarget && selected.captions
         ? { translatedCaptions: selected.translatedCaptions }
